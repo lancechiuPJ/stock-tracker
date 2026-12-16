@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="股票記帳" />
+  <title>家庭股票記帳盈虧 APP</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body>
+  <!-- 家庭密碼鎖畫面 -->
+  <div id="login-screen" class="login-screen">
+    <div class="login-card">
+      <div class="login-brand">
+        <span class="brand-badge">📈</span>
+        <div>
+          <h1>家庭股票記帳盈虧 APP</h1>
+          <p class="muted">台股 / ETF / 美股 / 基金・雲端試算表同步</p>
+        </div>
+      </div>
+
+      <form id="login-form" class="stack-md">
+        <div class="field">
+          <label for="login-password">共用家庭密碼</label>
+          <input id="login-password" type="password" autocomplete="current-password" placeholder="請輸入家庭密碼" required />
+        </div>
+
+        <label class="checkbox-row">
+          <input id="login-remember" type="checkbox" checked />
+          <span>在此裝置記住登入 30 天</span>
+        </label>
+
+        <div id="login-error" class="alert-box alert-error hidden"></div>
+
+        <button id="btn-login" type="submit" class="btn btn-primary btn-block">解鎖進入帳本</button>
+      </form>
+
+      <div class="login-divider"><span>進階與預覽</span></div>
+
+      <details id="api-config-details" class="config-details">
+        <summary>⚙️ 設定 GAS Web App API 網址</summary>
+        <div class="stack-sm mt-sm">
+          <div class="field">
+            <label for="api-url-input">Google Apps Script 部署網址</label>
+            <input id="api-url-input" type="url" placeholder="https://script.google.com/macros/s/.../exec" />
+          </div>
+          <button id="btn-save-api-url" type="button" class="btn btn-secondary btn-sm">儲存網址</button>
+          <p class="hint-text">若已在 <code>js/config.js</code> 寫死預設網址，此欄位可留空。</p>
+        </div>
+      </details>
+
+      <button id="btn-demo-mode" type="button" class="btn btn-ghost btn-block mt-sm">
+        🧪 體驗示範資料（免連線試算表預覽）
+      </button>
+    </div>
+  </div>
+
+  <!-- 主應用程式外殼（登入成功後顯示） -->
+  <div id="app-shell" class="app-shell hidden">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="topbar-brand">
+          <span class="brand-dot">📈</span>
+          <span class="brand-title">家庭投資帳本</span>
+          <span id="demo-badge" class="badge badge-warn hidden">示範模式</span>
+        </div>
+
+        <div class="topbar-actions">
+          <select id="member-filter" class="select-compact" aria-label="篩選帳戶">
+            <option value="ALL">全體帳戶</option>
+          </select>
+
+          <button id="btn-sync-market" type="button" class="btn btn-outline-light btn-sm" title="立即抓取最新股價與匯率">
+            🔄 同步現價
+          </button>
+
+          <button id="btn-alerts" type="button" class="btn btn-outline-light btn-sm hidden" title="檢視抓取失敗或無公告提醒">
+            ⚠️ <span id="alert-count">0</span>
+          </button>
+
+          <button id="btn-logout" type="button" class="btn btn-outline-light btn-sm" title="鎖定並登出">
+            🔒 登出
+          </button>
+        </div>
+      </div>
+
+      <!-- 電腦版頂部分頁列 -->
+      <nav class="desktop-tabs" aria-label="主要功能分頁">
+        <button class="tab-btn active" data-tab="dashboard">📊 總覽看板</button>
+        <button class="tab-btn" data-tab="holdings">💼 持股盈虧</button>
+        <button class="tab-btn" data-tab="transactions">📝 交易流水</button>
+        <button class="tab-btn" data-tab="dca">🗓️ 定期定額</button>
+        <button class="tab-btn" data-tab="dividends">💰 配息追蹤</button>
+        <button class="tab-btn" data-tab="settings">⚙️ 現價與設定</button>
+      </nav>
+    </header>
+
+    <main id="main-content" class="main-content">
+      <section id="tab-dashboard" class="tab-panel active"></section>
+      <section id="tab-holdings" class="tab-panel"></section>
+      <section id="tab-transactions" class="tab-panel"></section>
+      <section id="tab-dca" class="tab-panel"></section>
+      <section id="tab-dividends" class="tab-panel"></section>
+      <section id="tab-settings" class="tab-panel"></section>
+    </main>
+
+    <!-- 手機版固定底部導覽列 -->
+    <nav class="mobile-nav" aria-label="手機版導覽列">
+      <button class="mobile-nav-btn active" data-tab="dashboard"><span>📊</span><small>總覽</small></button>
+      <button class="mobile-nav-btn" data-tab="holdings"><span>💼</span><small>持股</small></button>
+      <button class="mobile-nav-btn" data-tab="transactions"><span>📝</span><small>記帳</small></button>
+      <button class="mobile-nav-btn" data-tab="dca"><span>🗓️</span><small>定額</small></button>
+      <button class="mobile-nav-btn" data-tab="dividends"><span>💰</span><small>配息</small></button>
+      <button class="mobile-nav-btn" data-tab="settings"><span>⚙️</span><small>設定</small></button>
+    </nav>
+  </div>
+
+  <!-- 共用互動彈窗 -->
+  <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 id="modal-title">標題</h3>
+        <button id="modal-close" type="button" class="btn-icon" aria-label="關閉">✕</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- 全域訊息提示 -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <script src="./js/config.js"></script>
+  <script src="./js/calculator.js"></script>
+  <script src="./js/api.js"></script>
+  <script src="./js/charts.js"></script>
+  <script src="./js/ui-views.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>
