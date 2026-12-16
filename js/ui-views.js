@@ -615,6 +615,7 @@
         '<td><div class="row-gap">' +
           '<button type="button" class="btn btn-primary btn-xs" data-quote-save="' + escapeHtml(q.symbol) + '">💾 儲存手動價</button>' +
           (isLocked ? '<button type="button" class="btn btn-secondary btn-xs" data-quote-unlock="' + escapeHtml(q.symbol) + '">恢復自動</button>' : '') +
+          '<button type="button" class="btn btn-danger btn-xs" data-quote-delete="' + escapeHtml(q.symbol) + '">刪除</button>' +
         '</div></td>' +
       '</tr>';
     }).join('');
@@ -622,7 +623,10 @@
     var quotesCard = '<div class="card mb-md">' +
       '<div class="row-between mb-sm">' +
         '<h3 class="card-title" style="margin:0;">📈 標的現價與基金爬蟲來源設定</h3>' +
-        '<button id="btn-add-quote" type="button" class="btn btn-primary btn-sm">＋ 新增標的現價</button>' +
+        '<div class="row-gap">' +
+          '<button id="btn-settings-sync-market" type="button" class="btn btn-secondary btn-sm">🔄 立即同步現價</button>' +
+          '<button id="btn-add-quote" type="button" class="btn btn-primary btn-sm">＋ 新增標的現價</button>' +
+        '</div>' +
       '</div>' +
       '<div class="table-wrap">' +
         '<table class="data-table">' +

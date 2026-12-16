@@ -755,6 +755,13 @@
   }
 
   function bindSettingsEvents(container) {
+    var syncSettingsBtn = qs('#btn-settings-sync-market', container);
+    if (syncSettingsBtn) {
+      syncSettingsBtn.addEventListener('click', function () {
+        runSyncMarket(syncSettingsBtn);
+      });
+    }
+
     qs('#btn-add-quote', container).addEventListener('click', function () {
       var catOpts = (cfg.ASSET_CATEGORIES || []).map(function (c) {
         return '<option value="' + views.escapeHtml(c) + '">' + views.escapeHtml(c) + '</option>';
@@ -764,8 +771,8 @@
       }).join('');
       var html = '<form id="add-quote-form" class="stack-md">' +
         '<div class="form-grid">' +
-          '<div class="field"><label>標的代號</label><input name="symbol" required placeholder="例：2330 / VOO / F001" /></div>' +
-          '<div class="field"><label>標的名稱</label><input name="name" required /></div>' +
+          '<div class="field"><label>標的代號</label><input name="symbol" required placeholder="例：0056 / 2330 / VOO" /></div>' +
+          '<div class="field"><label>標的名稱</label><input name="name" placeholder="留空將於同步現價時自動抓取" /></div>' +
           '<div class="field"><label>資產類別</label><select name="assetCategory">' + catOpts + '</select></div>' +
           '<div class="field"><label>幣別</label><select name="currency">' + curOpts + '</select></div>' +
           '<div class="field"><label>市場別</label><select name="market"><option value="TWSE">TWSE (上市)</option><option value="TPEX">TPEX (上櫃)</option><option value="US">US (美股)</option><option value="FUND">FUND (基金爬蟲)</option></select></div>' +
@@ -826,6 +833,18 @@
         await api.withButtonLock(btn, '處理中...', async function () {
           await api.post('saveQuote', Object.assign({}, q, { fetchStatus: '待同步' }));
           showToast(sym + ' 已恢復自動抓取', 'success');
+          await loadBootstrap();
+        });
+      });
+    });
+
+    qsa('[data-quote-delete]', container).forEach(function (btn) {
+      btn.addEventListener('click', async function () {
+        var sym = btn.getAttribute('data-quote-delete');
+        if (!window.confirm('確定刪除標的「' + sym + '」的現價追蹤紀錄嗎？（不會刪除既有交易流水）')) return;
+        await api.withButtonLock(btn, '刪除中...', async function () {
+          await api.post('deleteQuote', { symbol: sym });
+          showToast('已刪除標的 ' + sym, 'success');
           await loadBootstrap();
         });
       });
@@ -913,6 +932,23 @@
     });
   }
 
+  async function runSyncMarket(btn) {
+    await api.withButtonLock(btn, '同步中...', async function () {
+      try {
+        var res = await api.post('syncMarketData', {});
+        state.alerts.failedQuotes = res.failed || [];
+        await loadBootstrap();
+        if (state.alerts.failedQuotes.length > 0) {
+          showToast('同步完成，但有 ' + state.alerts.failedQuotes.length + ' 檔抓取失敗，請手動更新現價', 'warn');
+        } else {
+          showToast('最新現價與匯率同步完成（更新 ' + (res.updatedCount || 0) + ' 檔）', 'success');
+        }
+      } catch (err) {
+        showToast('同步失敗：' + err.message, 'error');
+      }
+    });
+  }
+
   /* ==================== 全域啟動與事件綁定 ==================== */
 
   function init() {
@@ -974,22 +1010,8 @@
       });
     });
 
-    qs('#btn-sync-market').addEventListener('click', async function (e) {
-      var btn = e.currentTarget;
-      await api.withButtonLock(btn, '同步中...', async function () {
-        try {
-          var res = await api.post('syncMarketData', {});
-          state.alerts.failedQuotes = res.failed || [];
-          await loadBootstrap();
-          if (state.alerts.failedQuotes.length > 0) {
-            showToast('同步完成，但有 ' + state.alerts.failedQuotes.length + ' 檔抓取失敗，請手動更新現價', 'warn');
-          } else {
-            showToast('最新現價與匯率同步完成（更新 ' + (res.updatedCount || 0) + ' 檔）', 'success');
-          }
-        } catch (err) {
-          showToast('同步失敗：' + err.message, 'error');
-        }
-      });
+    qs('#btn-sync-market').addEventListener('click', function (e) {
+      runSyncMarket(e.currentTarget);
     });
 
     qs('#btn-alerts').addEventListener('click', function () {
