@@ -70,9 +70,12 @@
         </div>
 
         <div class="topbar-actions">
-          <select id="member-filter" class="select-compact" aria-label="篩選帳戶">
-            <option value="ALL">全體帳戶</option>
-          </select>
+          <div id="member-filter-wrap" class="member-filter-wrap">
+            <button id="btn-member-filter" type="button" class="select-compact member-filter-btn" aria-haspopup="true" aria-expanded="false">
+              👥 <span id="member-filter-label">全體帳戶</span> ▾
+            </button>
+            <div id="member-filter-menu" class="member-filter-menu hidden"></div>
+          </div>
 
           <button id="btn-sync-market" type="button" class="btn btn-outline-light btn-sm" title="立即抓取最新股價與匯率">
             🔄 同步現價
