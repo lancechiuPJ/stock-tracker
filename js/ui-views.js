@@ -26,13 +26,18 @@
     return formatted;
   }
 
-  function renderCurrencyPills(poolObj) {
-    var p = poolObj || { TWD: 0, USD: 0, CNY: 0 };
-    return '<div class="cash-pills">' +
-      '<span class="cash-pill">TWD ' + escapeHtml(calc.formatNumber(p.TWD || 0, 0)) + '</span>' +
-      '<span class="cash-pill">USD ' + escapeHtml(calc.formatNumber(p.USD || 0, 2)) + '</span>' +
-      '<span class="cash-pill">CNY ' + escapeHtml(calc.formatNumber(p.CNY || 0, 2)) + '</span>' +
-      '</div>';
+  function formatCashPoolTooltip(poolObj) {
+    var p = poolObj || { TWD: 0, USD: 0, CNY: 0, ZAR: 0 };
+    return 'TWD ' + calc.formatNumber(p.TWD || 0, 0) +
+      ' ｜ USD ' + calc.formatNumber(p.USD || 0, 2) +
+      ' ｜ CNY ' + calc.formatNumber(p.CNY || 0, 2) +
+      ' ｜ ZAR ' + calc.formatNumber(p.ZAR || 0, 2);
+  }
+
+  function isMemberInState(memberName, state) {
+    var filterVal = (state && state.selectedMembers !== undefined) ? state.selectedMembers : (state && state.filterMember);
+    var set = calc.normalizeMemberFilter(filterVal);
+    return calc.isMemberSelected(memberName, set);
   }
 
   /* ==================== 1. 總覽看板 ==================== */
@@ -40,7 +45,16 @@
   function renderDashboard(container, state, portfolio, divMatrix) {
     var sum = portfolio.summary;
     var cash = sum.cashPool;
-    var memberRows = portfolio.memberSummaries || [];
+    var memberRows = portfolio.filteredMemberSummaries || portfolio.memberSummaries || [];
+    var memberTotal = portfolio.filteredMemberTotal || {
+      initialEquivTwd: 0,
+      remainingEquivTwd: 0,
+      holdingCostTwd: 0,
+      marketValueTwd: 0,
+      unrealizedPnlTwd: 0,
+      realizedTotalPnlTwd: 0,
+      totalPnlInclDivTwd: 0
+    };
 
     var kpiHtml = '<div class="kpi-grid">' +
       '<div class="kpi-card">' +
@@ -51,7 +65,7 @@
       '<div class="kpi-card">' +
         '<div class="kpi-label">目前持股總市值</div>' +
         '<div class="kpi-value">' + escapeHtml(calc.formatMoney(sum.totalMarketValueTwd, 'TWD')) + '</div>' +
-        '<div class="kpi-sub">USD ' + escapeHtml(state.raw.settings.fx.usdTwd) + ' / CNY ' + escapeHtml(state.raw.settings.fx.cnyTwd) + '</div>' +
+        '<div class="kpi-sub">USD ' + escapeHtml(state.raw.settings.fx.usdTwd) + ' / CNY ' + escapeHtml(state.raw.settings.fx.cnyTwd) + ' / ZAR ' + escapeHtml(state.raw.settings.fx.zarTwd || 1.75) + '</div>' +
       '</div>' +
       '<div class="kpi-card">' +
         '<div class="kpi-label">未實現損益（含預扣稅費）</div>' +
@@ -68,10 +82,10 @@
         '<div class="kpi-value ' + pnlClass(sum.totalPnlInclDivTwd) + '">' + escapeHtml(formatSignedMoney(sum.totalPnlInclDivTwd, 'TWD')) + '</div>' +
         '<div class="kpi-sub ' + pnlClass(sum.totalReturnPct) + '">報酬率 ' + escapeHtml(calc.formatPct(sum.totalReturnPct)) + '</div>' +
       '</div>' +
-      '<div class="kpi-card">' +
-        '<div class="kpi-label">剩餘可再買入總額（約當台幣）</div>' +
+      '<div class="kpi-card" title="' + escapeHtml(formatCashPoolTooltip(cash.remaining)) + '">' +
+        '<div class="kpi-label">剩餘可再買入總額（NT$）</div>' +
         '<div class="kpi-value ' + (cash.remainingEquivTwd < 0 ? 'text-warn' : '') + '">' + escapeHtml(calc.formatMoney(cash.remainingEquivTwd, 'TWD')) + '</div>' +
-        renderCurrencyPills(cash.remaining) +
+        '<div class="kpi-sub">四幣別折算台幣合計（懸停看原幣明細）</div>' +
       '</div>' +
     '</div>';
 
@@ -102,13 +116,13 @@
       '</div>' +
     '</div>';
 
-    // 成員帳戶分類統計表
+    // 成員帳戶分類統計表（僅列已選成員＋合計列，金額統一台幣呈現）
     var memberTableRows = memberRows.map(function (m) {
       var cp = m.cashPool;
       return '<tr>' +
         '<td><strong>' + escapeHtml(m.member) + '</strong></td>' +
-        '<td>' + renderCurrencyPills(cp.initial) + '</td>' +
-        '<td><strong>' + escapeHtml(calc.formatMoney(cp.remainingEquivTwd, 'TWD')) + '</strong>' + renderCurrencyPills(cp.remaining) + '</td>' +
+        '<td class="num" title="' + escapeHtml(formatCashPoolTooltip(cp.initial)) + '">' + escapeHtml(calc.formatMoney(cp.initialEquivTwd, 'TWD')) + '</td>' +
+        '<td class="num" title="' + escapeHtml(formatCashPoolTooltip(cp.remaining)) + '"><strong>' + escapeHtml(calc.formatMoney(cp.remainingEquivTwd, 'TWD')) + '</strong></td>' +
         '<td class="num">' + escapeHtml(calc.formatMoney(m.holdingCostTwd, 'TWD')) + '</td>' +
         '<td class="num">' + escapeHtml(calc.formatMoney(m.marketValueTwd, 'TWD')) + '</td>' +
         '<td class="num ' + pnlClass(m.unrealizedPnlTwd) + '">' + escapeHtml(formatSignedMoney(m.unrealizedPnlTwd, 'TWD')) + '</td>' +
@@ -117,14 +131,27 @@
       '</tr>';
     }).join('');
 
+    var memberTotalRowHtml = memberRows.length > 0
+      ? '<tr style="background:#f8fafc;font-weight:700;">' +
+          '<td>已選帳戶合計（' + memberRows.length + ' 戶）</td>' +
+          '<td class="num">' + escapeHtml(calc.formatMoney(memberTotal.initialEquivTwd, 'TWD')) + '</td>' +
+          '<td class="num">' + escapeHtml(calc.formatMoney(memberTotal.remainingEquivTwd, 'TWD')) + '</td>' +
+          '<td class="num">' + escapeHtml(calc.formatMoney(memberTotal.holdingCostTwd, 'TWD')) + '</td>' +
+          '<td class="num">' + escapeHtml(calc.formatMoney(memberTotal.marketValueTwd, 'TWD')) + '</td>' +
+          '<td class="num ' + pnlClass(memberTotal.unrealizedPnlTwd) + '">' + escapeHtml(formatSignedMoney(memberTotal.unrealizedPnlTwd, 'TWD')) + '</td>' +
+          '<td class="num ' + pnlClass(memberTotal.realizedTotalPnlTwd) + '">' + escapeHtml(formatSignedMoney(memberTotal.realizedTotalPnlTwd, 'TWD')) + '</td>' +
+          '<td class="num ' + pnlClass(memberTotal.totalPnlInclDivTwd) + '">' + escapeHtml(formatSignedMoney(memberTotal.totalPnlInclDivTwd, 'TWD')) + '</td>' +
+        '</tr>'
+      : '';
+
     var memberMobileCards = memberRows.map(function (m) {
       var cp = m.cashPool;
       return '<div class="m-card">' +
         '<div class="row-between"><strong>' + escapeHtml(m.member) + '</strong>' +
         '<span class="' + pnlClass(m.totalPnlInclDivTwd) + '">含息 ' + escapeHtml(formatSignedMoney(m.totalPnlInclDivTwd, 'TWD')) + '</span></div>' +
-        '<div class="mt-xs"><span class="m-card-label">原投入現金池</span>' + renderCurrencyPills(cp.initial) + '</div>' +
-        '<div class="mt-xs"><span class="m-card-label">剩餘可買約當 ' + escapeHtml(calc.formatMoney(cp.remainingEquivTwd, 'TWD')) + '</span>' + renderCurrencyPills(cp.remaining) + '</div>' +
         '<div class="m-card-grid">' +
+          '<div title="' + escapeHtml(formatCashPoolTooltip(cp.initial)) + '"><span class="m-card-label">原投入現金（NT$）</span>' + escapeHtml(calc.formatMoney(cp.initialEquivTwd, 'TWD')) + '</div>' +
+          '<div title="' + escapeHtml(formatCashPoolTooltip(cp.remaining)) + '"><span class="m-card-label">剩餘可買（NT$）</span><strong>' + escapeHtml(calc.formatMoney(cp.remainingEquivTwd, 'TWD')) + '</strong></div>' +
           '<div><span class="m-card-label">持股成本</span>' + escapeHtml(calc.formatMoney(m.holdingCostTwd, 'TWD')) + '</div>' +
           '<div><span class="m-card-label">目前市值</span>' + escapeHtml(calc.formatMoney(m.marketValueTwd, 'TWD')) + '</div>' +
           '<div><span class="m-card-label">未實現損益</span><span class="' + pnlClass(m.unrealizedPnlTwd) + '">' + escapeHtml(formatSignedMoney(m.unrealizedPnlTwd, 'TWD')) + '</span></div>' +
@@ -134,14 +161,14 @@
     }).join('');
 
     var memberCardHtml = '<div class="card">' +
-      '<h3 class="card-title">👨‍👩‍👧 所有成員帳戶分類統計表（含分幣別現金池）</h3>' +
+      '<h3 class="card-title">👨‍👩‍👧 成員帳戶分類統計表（統一以台幣 NT$ 呈現，懸停金額可看四幣別明細）</h3>' +
       '<div class="table-wrap responsive-hide-mobile">' +
         '<table class="data-table">' +
-          '<thead><tr><th>成員帳戶</th><th>原投入現金（三幣別）</th><th>剩餘可再買入（分幣別／約當NT$）</th><th class="num">持股成本</th><th class="num">目前市值</th><th class="num">未實現損益</th><th class="num">已實現(含息)</th><th class="num">含息總損益</th></tr></thead>' +
-          '<tbody>' + (memberTableRows || '<tr><td colspan="8" class="muted">尚無帳戶資料</td></tr>') + '</tbody>' +
+          '<thead><tr><th>成員帳戶</th><th class="num">原投入現金(NT$)</th><th class="num">剩餘可再買入(NT$)</th><th class="num">持股成本</th><th class="num">目前市值</th><th class="num">未實現損益</th><th class="num">已實現(含息)</th><th class="num">含息總損益</th></tr></thead>' +
+          '<tbody>' + (memberTableRows ? (memberTableRows + memberTotalRowHtml) : '<tr><td colspan="8" class="muted">請勾選至少一個帳戶</td></tr>') + '</tbody>' +
         '</table>' +
       '</div>' +
-      '<div class="mobile-cards responsive-show-mobile">' + (memberMobileCards || '<p class="muted">尚無帳戶資料</p>') + '</div>' +
+      '<div class="mobile-cards responsive-show-mobile">' + (memberMobileCards || '<p class="muted">請勾選至少一個帳戶</p>') + '</div>' +
     '</div>';
 
     // 每月各帳戶可領股息矩陣
@@ -352,7 +379,7 @@
     var search = String(state.txSearch || '').trim().toLowerCase();
     var opFilter = state.txOpFilter || 'ALL';
     var txs = (state.raw.transactions || []).filter(function (t) {
-      if (state.filterMember !== 'ALL' && t.member !== state.filterMember) return false;
+      if (!isMemberInState(t.member, state)) return false;
       if (opFilter !== 'ALL' && t.opType !== opFilter) return false;
       if (search) {
         var hay = (t.symbol + ' ' + t.name + ' ' + t.note).toLowerCase();
@@ -518,7 +545,7 @@
 
     var statusFilter = state.divStatusFilter || 'ALL';
     var divs = (state.raw.dividends || []).filter(function (d) {
-      if (state.filterMember !== 'ALL' && d.member !== state.filterMember) return false;
+      if (!isMemberInState(d.member, state)) return false;
       if (statusFilter !== 'ALL' && d.status !== statusFilter) return false;
       return true;
     }).slice().sort(function (a, b) {
@@ -530,6 +557,12 @@
       var statusBadge = isPaid
         ? '<span class="badge badge-success">已入帳</span>'
         : '<span class="badge badge-warn">待入帳</span>';
+      var ratioVal = d.div54cRatio !== undefined ? d.div54cRatio : (d.currency === 'TWD' ? 100 : 0);
+      var taxCell = Number(d.nhiFeeTwd || 0) > 0
+        ? '<span class="text-warn">健保 NT$' + escapeHtml(calc.formatNumber(d.nhiFeeTwd, 0)) + '</span>'
+        : (Number(d.foreignTaxOriginal || 0) > 0
+          ? '<span class="text-warn">海外稅 ' + escapeHtml(calc.formatNumber(d.foreignTaxOriginal, 2)) + ' ' + escapeHtml(d.currency) + '</span>'
+          : '<span class="muted">0</span>');
       var nhiBadge = d.nhiHint ? '<div class="hint-text text-warn">' + escapeHtml(d.nhiHint) + '</div>' : '';
       return '<tr>' +
         '<td>' + escapeHtml(d.member) + '</td>' +
@@ -538,7 +571,9 @@
         '<td>' + escapeHtml(d.payDate || '-') + '</td>' +
         '<td class="num">' + escapeHtml(calc.formatNumber(d.eligibleShares, 2)) + '</td>' +
         '<td class="num">' + escapeHtml(calc.formatNumber(d.dpsOriginal, 4)) + ' ' + escapeHtml(d.currency) + '</td>' +
+        '<td class="num">' + escapeHtml(ratioVal) + '%</td>' +
         '<td class="num">' + escapeHtml(calc.formatNumber(d.wireFeeTwd, 0)) + '</td>' +
+        '<td class="num">' + taxCell + '</td>' +
         '<td class="num">' + escapeHtml(calc.formatMoney(d.grossOriginal, d.currency)) + nhiBadge + '</td>' +
         '<td class="num"><strong>' + escapeHtml(calc.formatMoney(d.actualNetTwd, 'TWD')) + '</strong><div class="hint-text">' + escapeHtml(calc.formatMoney(d.actualNetOriginal, d.currency)) + '</div></td>' +
         '<td>' + statusBadge + '</td>' +
@@ -552,14 +587,15 @@
 
     var mobileCards = divs.map(function (d) {
       var isPaid = d.status === '已入帳';
+      var ratioVal = d.div54cRatio !== undefined ? d.div54cRatio : (d.currency === 'TWD' ? 100 : 0);
       return '<div class="m-card">' +
         '<div class="row-between"><strong>' + escapeHtml(d.member) + ' · ' + escapeHtml(d.symbol) + ' ' + escapeHtml(d.name) + '</strong>' +
         (isPaid ? '<span class="badge badge-success">已入帳</span>' : '<span class="badge badge-warn">待入帳</span>') + '</div>' +
         '<div class="m-card-grid">' +
           '<div><span class="m-card-label">除息日 / 發放日</span>' + escapeHtml(d.exDivDate) + ' / ' + escapeHtml(d.payDate || '-') + '</div>' +
-          '<div><span class="m-card-label">除息前股數 × 每股配息</span>' + escapeHtml(calc.formatNumber(d.eligibleShares, 2)) + ' × ' + escapeHtml(calc.formatNumber(d.dpsOriginal, 4)) + '</div>' +
+          '<div><span class="m-card-label">股數 × 配息（54C ' + escapeHtml(ratioVal) + '%）</span>' + escapeHtml(calc.formatNumber(d.eligibleShares, 2)) + ' × ' + escapeHtml(calc.formatNumber(d.dpsOriginal, 4)) + '</div>' +
           '<div><span class="m-card-label">實領金額</span><strong>' + escapeHtml(calc.formatMoney(d.actualNetTwd, 'TWD')) + '</strong></div>' +
-          '<div><span class="m-card-label">匯費 / 二代健保</span>NT$' + escapeHtml(d.wireFeeTwd) + (d.nhiHint ? ' · ' + escapeHtml(d.nhiHint) : '') + '</div>' +
+          '<div><span class="m-card-label">匯費 / 健保與稅</span>NT$' + escapeHtml(d.wireFeeTwd) + (Number(d.nhiFeeTwd || 0) > 0 ? ' · 健保NT$' + escapeHtml(d.nhiFeeTwd) : '') + (Number(d.foreignTaxOriginal || 0) > 0 ? ' · 預扣' + escapeHtml(d.foreignTaxOriginal) : '') + '</div>' +
         '</div>' +
         '<div class="row-gap mt-sm">' +
           (!isPaid ? '<button type="button" class="btn btn-success btn-xs" data-div-confirm="' + escapeHtml(d.divId) + '">確認入帳</button>' : '') +
@@ -585,8 +621,8 @@
         '</div>' +
         '<div class="table-wrap responsive-hide-mobile">' +
           '<table class="data-table">' +
-            '<thead><tr><th>成員</th><th>標的</th><th>除息日</th><th>發放日</th><th class="num">除息前股數</th><th class="num">每股配息</th><th class="num">匯費</th><th class="num">預估總額</th><th class="num">實領金額</th><th>狀態</th><th>操作</th></tr></thead>' +
-            '<tbody>' + (rowsHtml || '<tr><td colspan="11" class="muted">尚無配息追蹤紀錄</td></tr>') + '</tbody>' +
+            '<thead><tr><th>成員</th><th>標的</th><th>除息日</th><th>發放日</th><th class="num">除息前股數</th><th class="num">每股配息</th><th class="num">54C比例</th><th class="num">匯費</th><th class="num">健保/海外稅</th><th class="num">預估總額</th><th class="num">實領金額</th><th>狀態</th><th>操作</th></tr></thead>' +
+            '<tbody>' + (rowsHtml || '<tr><td colspan="13" class="muted">尚無配息追蹤紀錄</td></tr>') + '</tbody>' +
           '</table>' +
         '</div>' +
         '<div class="mobile-cards responsive-show-mobile">' + (mobileCards || '<p class="muted">尚無配息追蹤紀錄</p>') + '</div>' +
@@ -609,7 +645,7 @@
       return '<tr class="' + (isErr ? 'row-error' : '') + '" data-quote-row="' + escapeHtml(q.symbol) + '">' +
         '<td><strong>' + escapeHtml(q.symbol) + '</strong> ' + escapeHtml(q.name) + '<div class="hint-text">' + escapeHtml(q.assetCategory) + ' · ' + escapeHtml(q.currency) + '</div></td>' +
         '<td>' + escapeHtml(q.market) + '</td>' +
-        '<td><input type="text" class="input-inline" data-q-source="' + escapeHtml(q.symbol) + '" value="' + escapeHtml(q.fundSource || '') + '" placeholder="基金代碼或網址" /></td>' +
+        '<td><input type="text" class="input-inline" data-q-source="' + escapeHtml(q.symbol) + '" value="' + escapeHtml(q.fundSource || '') + '" placeholder="貼 AnueFund 網址或基金代碼" /></td>' +
         '<td class="num"><input type="number" step="0.0001" class="input-inline" style="width:110px;text-align:right;" data-q-price="' + escapeHtml(q.symbol) + '" value="' + escapeHtml(q.price) + '" /></td>' +
         '<td>' + statusBadge + '<div class="hint-text">' + escapeHtml(q.updatedAt || '-') + '</div></td>' +
         '<td><div class="row-gap">' +
@@ -641,6 +677,7 @@
       '<form id="fx-form" class="form-grid">' +
         '<div class="field"><label for="fx-usd">USD / TWD 匯率</label><input id="fx-usd" type="number" step="0.0001" value="' + escapeHtml(settings.fx.usdTwd) + '" required /></div>' +
         '<div class="field"><label for="fx-cny">CNY / TWD 匯率</label><input id="fx-cny" type="number" step="0.0001" value="' + escapeHtml(settings.fx.cnyTwd) + '" required /></div>' +
+        '<div class="field"><label for="fx-zar">ZAR / TWD 南非幣匯率</label><input id="fx-zar" type="number" step="0.0001" value="' + escapeHtml(settings.fx.zarTwd || 1.75) + '" required /></div>' +
         '<div class="field"><label>最後更新</label><input type="text" value="' + escapeHtml(settings.fx.updatedAt || '尚未同步') + '" disabled /></div>' +
         '<div class="field" style="justify-content:flex-end;"><button id="btn-save-fx" type="submit" class="btn btn-primary">💾 儲存匯率</button></div>' +
       '</form>' +
@@ -654,19 +691,20 @@
         '<td><input type="number" step="1" class="input-inline" data-acc-twd="' + idx + '" value="' + escapeHtml(a.initialCashTwd || 0) + '" /></td>' +
         '<td><input type="number" step="0.01" class="input-inline" data-acc-usd="' + idx + '" value="' + escapeHtml(a.initialCashUsd || 0) + '" /></td>' +
         '<td><input type="number" step="0.01" class="input-inline" data-acc-cny="' + idx + '" value="' + escapeHtml(a.initialCashCny || 0) + '" /></td>' +
+        '<td><input type="number" step="0.01" class="input-inline" data-acc-zar="' + idx + '" value="' + escapeHtml(a.initialCashZar || 0) + '" /></td>' +
         '<td><input type="text" class="input-inline" data-acc-note="' + idx + '" value="' + escapeHtml(a.note || '') + '" /></td>' +
       '</tr>';
     }).join('');
 
     var accountsCard = '<div class="card mb-md">' +
       '<div class="row-between mb-sm">' +
-        '<h3 class="card-title" style="margin:0;">👨‍👩‍👧 成員帳戶與分幣別原投入現金</h3>' +
+        '<h3 class="card-title" style="margin:0;">👨‍👩‍👧 成員帳戶與四幣別原投入現金</h3>' +
         '<button id="btn-add-account" type="button" class="btn btn-secondary btn-sm">＋ 新增其它帳戶</button>' +
       '</div>' +
       '<form id="accounts-form">' +
         '<div class="table-wrap">' +
           '<table class="data-table">' +
-            '<thead><tr><th>帳戶名稱</th><th>狀態</th><th>原投入現金 (TWD)</th><th>原投入現金 (USD)</th><th>原投入現金 (CNY)</th><th>備註</th></tr></thead>' +
+            '<thead><tr><th>帳戶名稱</th><th>狀態</th><th>原投入現金 (TWD)</th><th>原投入現金 (USD)</th><th>原投入現金 (CNY)</th><th>原投入現金 (ZAR)</th><th>備註</th></tr></thead>' +
             '<tbody>' + accountRows + '</tbody>' +
           '</table>' +
         '</div>' +
@@ -699,6 +737,7 @@
           '<div class="field"><label for="param-wire-fee">預設跨行匯費（NT$）</label><input id="param-wire-fee" type="number" step="1" value="' + escapeHtml(settings.divParams.wireFeeTwd) + '" /></div>' +
           '<div class="field"><label for="param-nhi-threshold">二代健保門檻（NT$）</label><input id="param-nhi-threshold" type="number" step="100" value="' + escapeHtml(settings.divParams.nhiThresholdTwd) + '" /></div>' +
           '<div class="field"><label for="param-nhi-rate">二代健保費率</label><input id="param-nhi-rate" type="number" step="0.0001" value="' + escapeHtml(settings.divParams.nhiRate) + '" /></div>' +
+          '<div class="field"><label for="param-us-tax">美股配息預扣稅率（0.3＝30%）</label><input id="param-us-tax" type="number" step="0.01" min="0" max="1" value="' + escapeHtml(settings.divParams.usWithholdingTaxRate !== undefined ? settings.divParams.usWithholdingTaxRate : 0.3) + '" /></div>' +
         '</div>' +
         '<div><button id="btn-save-fees" type="submit" class="btn btn-primary">💾 儲存費率與配息參數</button></div>' +
       '</form>' +

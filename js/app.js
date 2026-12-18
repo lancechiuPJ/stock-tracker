@@ -12,13 +12,13 @@
       dcaPlans: [],
       quotes: [],
       settings: {
-        fx: { usdTwd: 32.5, cnyTwd: 4.48, updatedAt: '' },
-        divParams: { wireFeeTwd: 10, nhiThresholdTwd: 20000, nhiRate: 0.0211 },
+        fx: { usdTwd: 32.5, cnyTwd: 4.48, zarTwd: 1.75, updatedAt: '' },
+        divParams: { wireFeeTwd: 10, nhiThresholdTwd: 20000, nhiRate: 0.0211, usWithholdingTaxRate: 0.3 },
         feeRules: [],
         accounts: []
       }
     },
-    filterMember: 'ALL',
+    selectedMembers: 'ALL',
     activeTab: 'dashboard',
     divMatrixOpts: {
       year: String(new Date().getFullYear()),
@@ -86,20 +86,76 @@
     else demoBadge.classList.add('hidden');
   }
 
+  function getActiveAccountNames() {
+    return (state.raw.settings.accounts || [])
+      .filter(function (a) { return a.status !== '停用'; })
+      .map(function (a) { return a.name; });
+  }
+
   function updateMemberFilterDropdown() {
-    var sel = qs('#member-filter');
-    var accounts = state.raw.settings.accounts || [];
-    var prev = state.filterMember;
-    var html = '<option value="ALL">全體帳戶</option>';
-    accounts.forEach(function (a) {
-      if (a.status === '停用') return;
-      html += '<option value="' + views.escapeHtml(a.name) + '">' + views.escapeHtml(a.name) + '</option>';
-    });
-    sel.innerHTML = html;
-    if (prev !== 'ALL' && !accounts.some(function (a) { return a.name === prev && a.status !== '停用'; })) {
-      state.filterMember = 'ALL';
+    var menu = qs('#member-filter-menu');
+    var labelEl = qs('#member-filter-label');
+    if (!menu || !labelEl) return;
+
+    var activeNames = getActiveAccountNames();
+    // 清理已被停用或刪除的成員選擇
+    if (Array.isArray(state.selectedMembers)) {
+      state.selectedMembers = state.selectedMembers.filter(function (n) {
+        return activeNames.indexOf(n) !== -1;
+      });
+      if (activeNames.length > 0 && state.selectedMembers.length === activeNames.length) {
+        state.selectedMembers = 'ALL';
+      }
     }
-    sel.value = state.filterMember;
+
+    var isAll = state.selectedMembers === 'ALL';
+    var selectedArr = isAll ? activeNames.slice() : (Array.isArray(state.selectedMembers) ? state.selectedMembers : []);
+
+    if (isAll || (activeNames.length > 0 && selectedArr.length === activeNames.length)) {
+      labelEl.textContent = '全體帳戶';
+    } else if (selectedArr.length === 0) {
+      labelEl.textContent = '未選帳戶';
+    } else if (selectedArr.length <= 2) {
+      labelEl.textContent = selectedArr.join('、');
+    } else {
+      labelEl.textContent = '已選 ' + selectedArr.length + ' 戶';
+    }
+
+    var html = '<label class="member-filter-option">' +
+      '<input type="checkbox" data-mf-all="1"' + (isAll ? ' checked' : '') + ' />' +
+      '<span>全體帳戶（' + activeNames.length + '）</span>' +
+    '</label><div class="member-filter-divider"></div>';
+
+    activeNames.forEach(function (name) {
+      var checked = isAll || selectedArr.indexOf(name) !== -1;
+      html += '<label class="member-filter-option">' +
+        '<input type="checkbox" data-mf-member="' + views.escapeHtml(name) + '"' + (checked ? ' checked' : '') + ' />' +
+        '<span>' + views.escapeHtml(name) + '</span>' +
+      '</label>';
+    });
+    menu.innerHTML = html;
+
+    var allCb = qs('[data-mf-all]', menu);
+    if (allCb) {
+      allCb.addEventListener('change', function () {
+        state.selectedMembers = allCb.checked ? 'ALL' : [];
+        updateMemberFilterDropdown();
+        renderCurrentTab();
+      });
+    }
+
+    qsa('[data-mf-member]', menu).forEach(function (cb) {
+      cb.addEventListener('change', function () {
+        var checkedNames = qsa('[data-mf-member]:checked', menu).map(function (el) {
+          return el.getAttribute('data-mf-member');
+        });
+        state.selectedMembers = (activeNames.length > 0 && checkedNames.length === activeNames.length)
+          ? 'ALL'
+          : checkedNames;
+        updateMemberFilterDropdown();
+        renderCurrentTab();
+      });
+    });
   }
 
   function refreshAlertBadge() {
@@ -161,13 +217,13 @@
     var container = qs('#tab-' + tab);
     if (!container) return;
 
-    var portfolio = calc.computePortfolio(state.raw, state.filterMember);
+    var portfolio = calc.computePortfolio(state.raw, state.selectedMembers);
 
     if (tab === 'dashboard') {
       var divMatrix = calc.computeMonthlyDividendMatrix(
         state.raw.dividends,
         state.raw.settings.accounts,
-        Object.assign({}, state.divMatrixOpts, { memberFilter: state.filterMember })
+        Object.assign({}, state.divMatrixOpts, { memberFilter: state.selectedMembers })
       );
       views.renderDashboard(container, state, portfolio, divMatrix);
       charts.renderCategoryChart('chart-category', portfolio.byCategory);
@@ -181,7 +237,7 @@
       views.renderTransactions(container, state);
       bindTransactionsEvents(container);
     } else if (tab === 'dca') {
-      var dcaList = calc.computeDcaPerformance(state.raw, state.filterMember, new Date().toISOString().slice(0, 7));
+      var dcaList = calc.computeDcaPerformance(state.raw, state.selectedMembers, new Date().toISOString().slice(0, 7));
       views.renderDca(container, state, dcaList);
       bindDcaEvents(container, dcaList);
     } else if (tab === 'dividends') {
@@ -263,9 +319,7 @@
 
     function syncFxByCurrency() {
       var c = curEl.value;
-      if (c === 'TWD') fxEl.value = '1';
-      else if (c === 'USD') fxEl.value = String(state.raw.settings.fx.usdTwd || 32.5);
-      else if (c === 'CNY') fxEl.value = String(state.raw.settings.fx.cnyTwd || 4.48);
+      fxEl.value = String(calc.getLatestFx(c, state.raw.settings));
     }
 
     function updatePreview() {
@@ -350,9 +404,9 @@
       el.addEventListener('input', function () { state.txManualFeeTouched = true; updatePreview(); });
     });
 
-    if (state.filterMember !== 'ALL') {
+    if (Array.isArray(state.selectedMembers) && state.selectedMembers.length === 1) {
       var memEl = qs('#tx-member', container);
-      if (memEl) memEl.value = state.filterMember;
+      if (memEl) memEl.value = state.selectedMembers[0];
     }
     updatePreview();
 
@@ -632,7 +686,7 @@
           symbol: sym,
           name: q ? q.name : '',
           currency: q ? q.currency : 'TWD',
-          member: state.filterMember !== 'ALL' ? state.filterMember : '',
+          member: Array.isArray(state.selectedMembers) && state.selectedMembers.length === 1 ? state.selectedMembers[0] : '',
           stage: '手動'
         }, true);
       });
@@ -676,6 +730,12 @@
     var curOpts = (cfg.CURRENCIES || []).map(function (c) {
       return '<option value="' + views.escapeHtml(c) + '"' + (dv && dv.currency === c ? ' selected' : '') + '>' + views.escapeHtml(c) + '</option>';
     }).join('');
+    var curVal = (dv && dv.currency) || 'TWD';
+    var default54c = (dv && dv.div54cRatio !== undefined) ? dv.div54cRatio : (curVal === 'TWD' ? 100 : 0);
+    var stageVal = (dv && dv.stage) || '手動';
+    var stageOpts = ['第一階段預估', '第二階段確定', '基金配息(AnueFund)', '美股配息(Yahoo)', '手動'].map(function (s) {
+      return '<option value="' + views.escapeHtml(s) + '"' + (stageVal === s ? ' selected' : '') + '>' + views.escapeHtml(s) + '</option>';
+    }).join('');
     var today = new Date().toISOString().slice(0, 10);
 
     var html = '<form id="div-form" class="stack-md">' +
@@ -683,19 +743,50 @@
         '<div class="field"><label>成員帳戶</label><select name="member">' + accOpts + '</select></div>' +
         '<div class="field"><label>標的代號</label><input name="symbol" required value="' + views.escapeHtml(dv ? dv.symbol : '') + '" /></div>' +
         '<div class="field"><label>標的名稱</label><input name="name" required value="' + views.escapeHtml(dv ? dv.name : '') + '" /></div>' +
-        '<div class="field"><label>幣別</label><select name="currency">' + curOpts + '</select></div>' +
+        '<div class="field"><label>幣別</label><select name="currency" id="dm-currency">' + curOpts + '</select></div>' +
+        '<div class="field"><label>公告階段</label><select name="stage">' + stageOpts + '</select></div>' +
         '<div class="field"><label>除息交易日</label><input name="exDivDate" type="date" required value="' + views.escapeHtml((dv && dv.exDivDate) || today) + '" /></div>' +
         '<div class="field"><label>發放日（預期入帳日）</label><input name="payDate" type="date" value="' + views.escapeHtml((dv && dv.payDate) || today) + '" /></div>' +
-        '<div class="field"><label>每股配息（原幣）</label><input name="dpsOriginal" type="number" step="0.0001" required value="' + views.escapeHtml(dv && dv.dpsOriginal !== undefined ? dv.dpsOriginal : 0) + '" /></div>' +
-        '<div class="field"><label>除息前持有股數</label><input name="eligibleShares" type="number" step="0.0001" required value="' + views.escapeHtml(dv && dv.eligibleShares !== undefined ? dv.eligibleShares : 0) + '" /></div>' +
-        '<div class="field"><label>匯費（NT$）</label><input name="wireFeeTwd" type="number" step="1" value="' + views.escapeHtml(dv && dv.wireFeeTwd !== undefined ? dv.wireFeeTwd : (state.raw.settings.divParams.wireFeeTwd || 10)) + '" /></div>' +
+        '<div class="field"><label>每股配息（原幣）</label><input id="dm-dps" name="dpsOriginal" type="number" step="0.0001" required value="' + views.escapeHtml(dv && dv.dpsOriginal !== undefined ? dv.dpsOriginal : 0) + '" /></div>' +
+        '<div class="field"><label>除息前持有股數</label><input id="dm-shares" name="eligibleShares" type="number" step="0.0001" required value="' + views.escapeHtml(dv && dv.eligibleShares !== undefined ? dv.eligibleShares : 0) + '" /></div>' +
+        '<div class="field"><label>股利所得(54C)比例(%)</label><input id="dm-54c" name="div54cRatio" type="number" step="0.01" min="0" max="100" value="' + views.escapeHtml(default54c) + '" /></div>' +
+        '<div class="field"><label>匯費（NT$）</label><input id="dm-wire" name="wireFeeTwd" type="number" step="1" value="' + views.escapeHtml(dv && dv.wireFeeTwd !== undefined ? dv.wireFeeTwd : (curVal === 'TWD' ? (state.raw.settings.divParams.wireFeeTwd || 10) : 0)) + '" /></div>' +
+        '<div class="field"><label>海外預扣稅（原幣）</label><input id="dm-ftax" name="foreignTaxOriginal" type="number" step="0.01" min="0" value="' + views.escapeHtml(dv && dv.foreignTaxOriginal !== undefined ? dv.foreignTaxOriginal : 0) + '" /></div>' +
         '<div class="field"><label>入帳狀態</label><select name="status"><option value="待入帳"' + (!dv || dv.status !== '已入帳' ? ' selected' : '') + '>待入帳</option><option value="已入帳"' + (dv && dv.status === '已入帳' ? ' selected' : '') + '>已入帳（自動同步交易流水）</option></select></div>' +
       '</div>' +
+      '<div id="div-calc-preview" class="alert-box alert-info">試算中...</div>' +
       '<button id="btn-submit-div" type="submit" class="btn btn-primary btn-block">💾 儲存配息紀錄</button>' +
     '</form>';
 
     openModal(isEdit ? '編輯配息紀錄' : '新增配息追蹤', html, function (body) {
       var form = qs('#div-form', body);
+      var preview = qs('#div-calc-preview', body);
+
+      function updateDivPreview() {
+        var c = qs('#dm-currency', body).value;
+        var fx = calc.getLatestFx(c, state.raw.settings);
+        var grossOrig = Number(qs('#dm-dps', body).value || 0) * Number(qs('#dm-shares', body).value || 0);
+        var ratio = Math.min(100, Math.max(0, Number(qs('#dm-54c', body).value || 0)));
+        var wireTwd = Number(qs('#dm-wire', body).value || 0);
+        var ftax = Number(qs('#dm-ftax', body).value || 0);
+        var income54cTwd = grossOrig * fx * (ratio / 100);
+        var threshold = Number(state.raw.settings.divParams.nhiThresholdTwd || 20000);
+        var nhiRate = Number(state.raw.settings.divParams.nhiRate || 0.0211);
+        var nhiTwd = (c === 'TWD' && income54cTwd >= threshold) ? Math.round(income54cTwd * nhiRate) : 0;
+        var netOrig = Math.max(0, grossOrig - (wireTwd / fx) - (nhiTwd / fx) - ftax);
+        preview.innerHTML = '預估總額：<strong>' + views.escapeHtml(calc.formatMoney(grossOrig, c)) + '</strong>' +
+          ' ｜ 54C 股利所得：' + views.escapeHtml(calc.formatMoney(income54cTwd, 'TWD')) +
+          ' ｜ 二代健保(2.11%)：<strong>' + views.escapeHtml(calc.formatMoney(nhiTwd, 'TWD')) + '</strong>' +
+          ' ｜ 預估實領：<strong>' + views.escapeHtml(calc.formatMoney(netOrig * fx, 'TWD')) + '</strong>';
+      }
+
+      ['#dm-currency', '#dm-dps', '#dm-shares', '#dm-54c', '#dm-wire', '#dm-ftax'].forEach(function (sel) {
+        var el = qs(sel, body);
+        if (el) el.addEventListener('input', updateDivPreview);
+        if (el && el.tagName === 'SELECT') el.addEventListener('change', updateDivPreview);
+      });
+      updateDivPreview();
+
       form.addEventListener('submit', async function (e) {
         e.preventDefault();
         var btn = qs('#btn-submit-div', body);
@@ -709,10 +800,12 @@
             currency: fd.get('currency'),
             exDivDate: fd.get('exDivDate'),
             payDate: fd.get('payDate'),
-            stage: (dv && dv.stage) || '手動',
+            stage: fd.get('stage'),
             dpsOriginal: Number(fd.get('dpsOriginal')),
             eligibleShares: Number(fd.get('eligibleShares')),
+            div54cRatio: Number(fd.get('div54cRatio')),
             wireFeeTwd: Number(fd.get('wireFeeTwd')),
+            foreignTaxOriginal: Number(fd.get('foreignTaxOriginal')),
             status: fd.get('status')
           });
           closeModal();
@@ -725,26 +818,59 @@
 
   function openConfirmDividendModal(dv) {
     var fxRate = calc.getLatestFx(dv.currency, state.raw.settings);
+    var ratioVal = dv.div54cRatio !== undefined ? dv.div54cRatio : (dv.currency === 'TWD' ? 100 : 0);
     var html = '<form id="div-confirm-form" class="stack-md">' +
-      '<div class="alert-box alert-info">確認後系統將自動寫入一筆「現金股利」至交易流水（帶關聯 ID 防止重複入帳）。</div>' +
+      '<div class="alert-box alert-info">確認後系統將自動寫入一筆「現金股利」至交易流水（帶關聯 ID 防止重複入帳）。調整 54C 比例或稅費時將自動重算實領金額，亦可直接微調實領金額。</div>' +
       '<div class="form-grid">' +
-        '<div class="field"><label>實領金額（' + views.escapeHtml(dv.currency) + '）</label><input id="dc-net" type="number" step="0.01" value="' + views.escapeHtml(dv.actualNetOriginal) + '" required /></div>' +
-        '<div class="field"><label>入帳匯率（對台幣）</label><input id="dc-div-fx" type="number" step="0.0001" value="' + fxRate + '" required /></div>' +
+        '<div class="field"><label>股利所得(54C)比例(%)</label><input id="dc-54c" type="number" step="0.01" min="0" max="100" value="' + views.escapeHtml(ratioVal) + '" /></div>' +
+        '<div class="field"><label>二代健保扣繳（NT$）</label><input id="dc-nhi" type="number" step="1" min="0" value="' + views.escapeHtml(dv.nhiFeeTwd || 0) + '" /></div>' +
+        '<div class="field"><label>海外預扣稅（' + views.escapeHtml(dv.currency) + '）</label><input id="dc-ftax" type="number" step="0.01" min="0" value="' + views.escapeHtml(dv.foreignTaxOriginal || 0) + '" /></div>' +
         '<div class="field"><label>跨行匯費（NT$）</label><input id="dc-wire" type="number" step="1" value="' + views.escapeHtml(dv.wireFeeTwd) + '" required /></div>' +
+        '<div class="field"><label>入帳匯率（對台幣）</label><input id="dc-div-fx" type="number" step="0.0001" value="' + fxRate + '" required /></div>' +
+        '<div class="field"><label>實領金額（' + views.escapeHtml(dv.currency) + '）</label><input id="dc-net" type="number" step="0.01" value="' + views.escapeHtml(dv.actualNetOriginal) + '" required /></div>' +
       '</div>' +
       '<button id="btn-submit-div-paid" type="submit" class="btn btn-success btn-block">✅ 確認已入帳並同步流水</button>' +
     '</form>';
 
     openModal('確認配息入帳：' + dv.symbol + ' ' + dv.name, html, function (body) {
+      var c54El = qs('#dc-54c', body);
+      var nhiEl = qs('#dc-nhi', body);
+      var ftaxEl = qs('#dc-ftax', body);
+      var wireEl = qs('#dc-wire', body);
+      var fxEl = qs('#dc-div-fx', body);
+      var netEl = qs('#dc-net', body);
+
+      function recalcNetFromDeductions(recomputeNhi) {
+        var fx = Number(fxEl.value || 1);
+        var gross = Number(dv.grossOriginal || 0);
+        if (recomputeNhi && dv.currency === 'TWD') {
+          var ratio = Math.min(100, Math.max(0, Number(c54El.value || 0)));
+          var inc = gross * fx * (ratio / 100);
+          var thres = Number(state.raw.settings.divParams.nhiThresholdTwd || 20000);
+          var rate = Number(state.raw.settings.divParams.nhiRate || 0.0211);
+          nhiEl.value = String(inc >= thres ? Math.round(inc * rate) : 0);
+        }
+        var net = Math.max(0, gross - (Number(wireEl.value || 0) / fx) - (Number(nhiEl.value || 0) / fx) - Number(ftaxEl.value || 0));
+        netEl.value = String(calc.roundNum(net, 2));
+      }
+
+      c54El.addEventListener('input', function () { recalcNetFromDeductions(true); });
+      [nhiEl, ftaxEl, wireEl, fxEl].forEach(function (el) {
+        el.addEventListener('input', function () { recalcNetFromDeductions(false); });
+      });
+
       qs('#div-confirm-form', body).addEventListener('submit', async function (e) {
         e.preventDefault();
         var btn = qs('#btn-submit-div-paid', body);
         await api.withButtonLock(btn, '儲存中...', async function () {
           await api.post('confirmDividendPaid', {
             divId: dv.divId,
-            actualNetOriginal: Number(qs('#dc-net', body).value),
-            actualFxRate: Number(qs('#dc-div-fx', body).value),
-            wireFeeTwd: Number(qs('#dc-wire', body).value)
+            div54cRatio: Number(c54El.value || 0),
+            nhiFeeTwd: Number(nhiEl.value || 0),
+            foreignTaxOriginal: Number(ftaxEl.value || 0),
+            wireFeeTwd: Number(wireEl.value || 0),
+            actualFxRate: Number(fxEl.value || 1),
+            actualNetOriginal: Number(netEl.value || 0)
           });
           closeModal();
           showToast('配息已確認入帳並同步交易流水！', 'success');
@@ -776,7 +902,7 @@
           '<div class="field"><label>資產類別</label><select name="assetCategory">' + catOpts + '</select></div>' +
           '<div class="field"><label>幣別</label><select name="currency">' + curOpts + '</select></div>' +
           '<div class="field"><label>市場別</label><select name="market"><option value="TWSE">TWSE (上市)</option><option value="TPEX">TPEX (上櫃)</option><option value="US">US (美股)</option><option value="FUND">FUND (基金爬蟲)</option></select></div>' +
-          '<div class="field"><label>基金代碼／查詢來源</label><input name="fundSource" placeholder="鉅亨網代碼或淨值網址（選填）" /></div>' +
+          '<div class="field"><label>基金代碼／查詢來源</label><input name="fundSource" placeholder="貼 AnueFund 網址或基金代碼（選填）" /></div>' +
           '<div class="field"><label>初始現價（原幣）</label><input name="price" type="number" step="0.0001" value="0" /></div>' +
         '</div>' +
         '<button id="btn-submit-quote" type="submit" class="btn btn-primary btn-block">💾 新增標的</button>' +
@@ -858,6 +984,7 @@
           fx: {
             usdTwd: Number(qs('#fx-usd', container).value),
             cnyTwd: Number(qs('#fx-cny', container).value),
+            zarTwd: Number(qs('#fx-zar', container).value),
             updatedAt: new Date().toISOString().slice(0, 19).replace('T', ' ')
           }
         });
@@ -878,6 +1005,7 @@
         '<td><input type="number" step="1" class="input-inline" data-acc-twd="' + idx + '" value="0" /></td>' +
         '<td><input type="number" step="0.01" class="input-inline" data-acc-usd="' + idx + '" value="0" /></td>' +
         '<td><input type="number" step="0.01" class="input-inline" data-acc-cny="' + idx + '" value="0" /></td>' +
+        '<td><input type="number" step="0.01" class="input-inline" data-acc-zar="' + idx + '" value="0" /></td>' +
         '<td><input type="text" class="input-inline" data-acc-note="' + idx + '" value="" /></td>';
       tbody.appendChild(tr);
     });
@@ -894,6 +1022,7 @@
           initialCashTwd: Number(qs('[data-acc-twd="' + idx + '"]', row).value || 0),
           initialCashUsd: Number(qs('[data-acc-usd="' + idx + '"]', row).value || 0),
           initialCashCny: Number(qs('[data-acc-cny="' + idx + '"]', row).value || 0),
+          initialCashZar: Number(qs('[data-acc-zar="' + idx + '"]', row).value || 0),
           note: qs('[data-acc-note="' + idx + '"]', row).value.trim()
         };
       });
@@ -922,7 +1051,8 @@
       var divParams = {
         wireFeeTwd: Number(qs('#param-wire-fee', container).value || 10),
         nhiThresholdTwd: Number(qs('#param-nhi-threshold', container).value || 20000),
-        nhiRate: Number(qs('#param-nhi-rate', container).value || 0.0211)
+        nhiRate: Number(qs('#param-nhi-rate', container).value || 0.0211),
+        usWithholdingTaxRate: Number(qs('#param-us-tax', container).value || 0.3)
       };
       await api.withButtonLock(btn, '儲存中...', async function () {
         await api.post('saveSettings', { feeRules: feeRules, divParams: divParams });
@@ -999,10 +1129,23 @@
       showLoginScreen('');
     });
 
-    qs('#member-filter').addEventListener('change', function (e) {
-      state.filterMember = e.target.value;
-      renderCurrentTab();
-    });
+    var mfBtn = qs('#btn-member-filter');
+    var mfMenu = qs('#member-filter-menu');
+    var mfWrap = qs('#member-filter-wrap');
+    if (mfBtn && mfMenu && mfWrap) {
+      mfBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        var isHidden = mfMenu.classList.toggle('hidden');
+        mfBtn.setAttribute('aria-expanded', String(!isHidden));
+      });
+      mfMenu.addEventListener('click', function (e) { e.stopPropagation(); });
+      document.addEventListener('click', function (e) {
+        if (!mfWrap.contains(e.target)) {
+          mfMenu.classList.add('hidden');
+          mfBtn.setAttribute('aria-expanded', 'false');
+        }
+      });
+    }
 
     qsa('.tab-btn, .mobile-nav-btn').forEach(function (btn) {
       btn.addEventListener('click', function () {

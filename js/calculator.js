@@ -27,7 +27,33 @@
     var fx = (settings && settings.fx) ? settings.fx : {};
     if (currency === 'USD') return toNum(fx.usdTwd, 32.5);
     if (currency === 'CNY') return toNum(fx.cnyTwd, 4.45);
+    if (currency === 'ZAR') return toNum(fx.zarTwd, 1.75);
     return 1;
+  }
+
+  function normalizeMemberFilter(filterMembers) {
+    if (filterMembers === null || filterMembers === undefined || filterMembers === 'ALL') {
+      return null;
+    }
+    if (Array.isArray(filterMembers)) {
+      if (filterMembers.indexOf('ALL') !== -1) return null;
+      var map = {};
+      for (var i = 0; i < filterMembers.length; i++) {
+        var name = String(filterMembers[i] || '').trim();
+        if (name) map[name] = true;
+      }
+      return map;
+    }
+    var single = String(filterMembers).trim();
+    if (!single || single === 'ALL') return null;
+    var out = {};
+    out[single] = true;
+    return out;
+  }
+
+  function isMemberSelected(memberName, filterSet) {
+    if (!filterSet) return true;
+    return Boolean(filterSet[String(memberName || '').trim()]);
   }
 
   /**
@@ -72,8 +98,8 @@
   /**
    * 核心投資組合計算：分帳戶獨立加權平均成本、雙軌匯率、含息成本、分幣別現金池
    */
-  function computePortfolio(data, filterMember) {
-    var filter = filterMember || 'ALL';
+  function computePortfolio(data, filterMembers) {
+    var filterSet = normalizeMemberFilter(filterMembers);
     var settings = (data && data.settings) ? data.settings : {};
     var transactions = (data && Array.isArray(data.transactions)) ? data.transactions : [];
     var quotes = (data && Array.isArray(data.quotes)) ? data.quotes : [];
@@ -84,7 +110,7 @@
       quoteMap[quotes[q].symbol] = quotes[q];
     }
 
-    // 初始化各帳戶分幣別現金池
+    // 初始化各帳戶四幣別現金池
     var cashPools = {};
     var memberOrder = [];
     function ensurePool(memberName) {
@@ -93,11 +119,12 @@
         memberOrder.push(memberName);
         cashPools[memberName] = {
           member: memberName,
-          initial: { TWD: 0, USD: 0, CNY: 0 },
-          deposit: { TWD: 0, USD: 0, CNY: 0 },
-          withdraw: { TWD: 0, USD: 0, CNY: 0 },
-          netTx: { TWD: 0, USD: 0, CNY: 0 },
-          remaining: { TWD: 0, USD: 0, CNY: 0 },
+          initial: { TWD: 0, USD: 0, CNY: 0, ZAR: 0 },
+          deposit: { TWD: 0, USD: 0, CNY: 0, ZAR: 0 },
+          withdraw: { TWD: 0, USD: 0, CNY: 0, ZAR: 0 },
+          netTx: { TWD: 0, USD: 0, CNY: 0, ZAR: 0 },
+          remaining: { TWD: 0, USD: 0, CNY: 0, ZAR: 0 },
+          initialEquivTwd: 0,
           remainingEquivTwd: 0
         };
       }
@@ -111,6 +138,7 @@
         p.initial.TWD = toNum(acc.initialCashTwd, 0);
         p.initial.USD = toNum(acc.initialCashUsd, 0);
         p.initial.CNY = toNum(acc.initialCashCny, 0);
+        p.initial.ZAR = toNum(acc.initialCashZar, 0);
       }
     }
 
@@ -203,13 +231,21 @@
     for (var m = 0; m < memberOrder.length; m++) {
       var mName = memberOrder[m];
       var cp = cashPools[mName];
-      ['TWD', 'USD', 'CNY'].forEach(function (c) {
+      ['TWD', 'USD', 'CNY', 'ZAR'].forEach(function (c) {
         cp.remaining[c] = roundNum(cp.initial[c] + cp.deposit[c] - cp.withdraw[c] + cp.netTx[c], c === 'TWD' ? 0 : 2);
       });
+      cp.initialEquivTwd = roundNum(
+        cp.initial.TWD +
+        cp.initial.USD * getLatestFx('USD', settings) +
+        cp.initial.CNY * getLatestFx('CNY', settings) +
+        cp.initial.ZAR * getLatestFx('ZAR', settings),
+        0
+      );
       cp.remainingEquivTwd = roundNum(
         cp.remaining.TWD +
         cp.remaining.USD * getLatestFx('USD', settings) +
-        cp.remaining.CNY * getLatestFx('CNY', settings),
+        cp.remaining.CNY * getLatestFx('CNY', settings) +
+        cp.remaining.ZAR * getLatestFx('ZAR', settings),
         0
       );
       memberSummaryMap[mName] = {
@@ -255,7 +291,7 @@
         ms.paidDividendTwd += item.paidDividendTwd;
       }
 
-      if (filter === 'ALL' || item.member === filter) {
+      if (isMemberSelected(item.member, filterSet)) {
         filteredRealizedPricePnlTwd += item.realizedPricePnlTwd;
         filteredPaidDividendTwd += item.paidDividendTwd;
 
@@ -405,32 +441,55 @@
       };
     });
 
-    // 篩選後的現金池合計
+    // 篩選後的現金池合計與已選成員明細／合計列
     var filteredCash = {
-      initial: { TWD: 0, USD: 0, CNY: 0 },
-      remaining: { TWD: 0, USD: 0, CNY: 0 },
+      initial: { TWD: 0, USD: 0, CNY: 0, ZAR: 0 },
+      initialEquivTwd: 0,
+      remaining: { TWD: 0, USD: 0, CNY: 0, ZAR: 0 },
       remainingEquivTwd: 0
     };
+    var filteredMemberSummaries = [];
+    var filteredMemberTotal = {
+      initialEquivTwd: 0,
+      remainingEquivTwd: 0,
+      holdingCostTwd: 0,
+      marketValueTwd: 0,
+      unrealizedPnlTwd: 0,
+      realizedTotalPnlTwd: 0,
+      totalPnlInclDivTwd: 0
+    };
+
     for (var msIdx = 0; msIdx < memberSummaries.length; msIdx++) {
       var mSum = memberSummaries[msIdx];
-      if (filter !== 'ALL' && mSum.member !== filter) continue;
-      ['TWD', 'USD', 'CNY'].forEach(function (c) {
+      if (!isMemberSelected(mSum.member, filterSet)) continue;
+      filteredMemberSummaries.push(mSum);
+      ['TWD', 'USD', 'CNY', 'ZAR'].forEach(function (c) {
         filteredCash.initial[c] += mSum.cashPool.initial[c];
         filteredCash.remaining[c] += mSum.cashPool.remaining[c];
       });
+      filteredCash.initialEquivTwd += mSum.cashPool.initialEquivTwd;
       filteredCash.remainingEquivTwd += mSum.cashPool.remainingEquivTwd;
+
+      filteredMemberTotal.initialEquivTwd += mSum.cashPool.initialEquivTwd;
+      filteredMemberTotal.remainingEquivTwd += mSum.cashPool.remainingEquivTwd;
+      filteredMemberTotal.holdingCostTwd += mSum.holdingCostTwd;
+      filteredMemberTotal.marketValueTwd += mSum.marketValueTwd;
+      filteredMemberTotal.unrealizedPnlTwd += mSum.unrealizedPnlTwd;
+      filteredMemberTotal.realizedTotalPnlTwd += mSum.realizedTotalPnlTwd;
+      filteredMemberTotal.totalPnlInclDivTwd += mSum.totalPnlInclDivTwd;
     }
-    ['TWD', 'USD', 'CNY'].forEach(function (c) {
+    ['TWD', 'USD', 'CNY', 'ZAR'].forEach(function (c) {
       filteredCash.initial[c] = roundNum(filteredCash.initial[c], c === 'TWD' ? 0 : 2);
       filteredCash.remaining[c] = roundNum(filteredCash.remaining[c], c === 'TWD' ? 0 : 2);
     });
+    filteredCash.initialEquivTwd = roundNum(filteredCash.initialEquivTwd, 0);
     filteredCash.remainingEquivTwd = roundNum(filteredCash.remainingEquivTwd, 0);
 
     var realizedTotalAll = filteredRealizedPricePnlTwd + filteredPaidDividendTwd;
     var totalPnlInclDivAll = totalUnrealizedPnlTwd + realizedTotalAll;
 
     return {
-      filterMember: filter,
+      filterMember: filterMembers || 'ALL',
       holdings: holdings,
       summary: {
         totalCostTwd: roundNum(totalCostTwd, 0),
@@ -444,6 +503,8 @@
         cashPool: filteredCash
       },
       memberSummaries: memberSummaries,
+      filteredMemberSummaries: filteredMemberSummaries,
+      filteredMemberTotal: filteredMemberTotal,
       byCategory: byCategory,
       byRegion: byRegion
     };
@@ -452,8 +513,8 @@
   /**
    * 定期定額計畫累計投入與獨立盈虧統計
    */
-  function computeDcaPerformance(data, filterMember, currentYm) {
-    var filter = filterMember || 'ALL';
+  function computeDcaPerformance(data, filterMembers, currentYm) {
+    var filterSet = normalizeMemberFilter(filterMembers);
     var plans = (data && Array.isArray(data.dcaPlans)) ? data.dcaPlans : [];
     var txs = (data && Array.isArray(data.transactions)) ? data.transactions : [];
     var quotes = (data && Array.isArray(data.quotes)) ? data.quotes : [];
@@ -464,7 +525,7 @@
     for (var q = 0; q < quotes.length; q++) quoteMap[quotes[q].symbol] = quotes[q];
 
     return plans
-      .filter(function (p) { return filter === 'ALL' || p.member === filter; })
+      .filter(function (p) { return isMemberSelected(p.member, filterSet); })
       .map(function (p) {
         var linked = txs.filter(function (t) {
           return t.dcaPlanId === p.planId && (t.opType === '買進' || t.opType === '股票股利');
@@ -511,7 +572,7 @@
     var year = String(opts.year || new Date().getFullYear());
     var scope = opts.scope || 'ALL';
     var dateBasis = opts.dateBasis || 'PAY_DATE';
-    var memberFilter = opts.memberFilter || 'ALL';
+    var memberFilterSet = normalizeMemberFilter(opts.memberFilter);
 
     var divs = Array.isArray(dividends) ? dividends : [];
     var accs = Array.isArray(accounts) ? accounts : [];
@@ -520,7 +581,7 @@
     var memberSet = {};
     function addMember(name) {
       if (!name || memberSet[name]) return;
-      if (memberFilter !== 'ALL' && name !== memberFilter) return;
+      if (!isMemberSelected(name, memberFilterSet)) return;
       memberSet[name] = true;
       memberNames.push(name);
     }
@@ -542,7 +603,7 @@
 
     for (var i = 0; i < divs.length; i++) {
       var dv = divs[i];
-      if (memberFilter !== 'ALL' && dv.member !== memberFilter) continue;
+      if (!isMemberSelected(dv.member, memberFilterSet)) continue;
       if (scope === 'PAID' && dv.status !== '已入帳') continue;
       if (scope === 'PENDING' && dv.status !== '待入帳') continue;
 
@@ -598,7 +659,7 @@
     var c = currency || 'TWD';
     var n = toNum(val, 0);
     var decimals = c === 'TWD' ? 0 : 2;
-    var prefix = c === 'TWD' ? 'NT$' : (c === 'USD' ? 'US$' : 'CN¥');
+    var prefix = c === 'TWD' ? 'NT$' : (c === 'USD' ? 'US$' : (c === 'CNY' ? 'CN¥' : (c === 'ZAR' ? 'ZAR ' : c + ' ')));
     var sign = n < 0 ? '-' : '';
     return sign + prefix + formatNumber(Math.abs(n), decimals);
   }
@@ -612,6 +673,8 @@
   var StockCalc = {
     roundNum: roundNum,
     toNum: toNum,
+    normalizeMemberFilter: normalizeMemberFilter,
+    isMemberSelected: isMemberSelected,
     getFeeRule: getFeeRule,
     getLatestFx: getLatestFx,
     calcFeeAndTax: calcFeeAndTax,
